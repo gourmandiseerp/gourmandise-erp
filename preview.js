@@ -27,13 +27,13 @@
     const link=document.createElement('a');link.href=url;link.download='gourmandise-testing-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   function loadRecord() {
-    return window.ERPAccess.request('load');
+    return window.ERPAccess.request(activeRole === 'employee' ? 'guest_load' : 'load');
   }
   function saveRecord(snapshot) {
     const payload = activeRole === 'employee'
       ? { version, entries: snapshot.tx.slice(employeeBaseline) }
       : { version, data: snapshot };
-    return window.ERPAccess.request('save', { payload });
+    return window.ERPAccess.request(activeRole === 'employee' ? 'guest_save' : 'save', { payload });
   }
   function applyRecord(row) {
     const cur=S.cur,user=S.user;

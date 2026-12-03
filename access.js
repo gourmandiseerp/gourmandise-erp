@@ -3,15 +3,13 @@
   const settings = window.ERP_CONFIG.supabase;
   const url = settings.url + '/functions/v1/erp-device-access';
   const status = document.getElementById('previewStatus');
-  const deviceButton = document.getElementById('employeeDeviceButton');
   const roleKey = 'gourmandise.erp.role';
   const managerKey = 'gourmandise.erp.manager';
-  const deviceKey = 'gourmandise.erp.device';
   let busy = false;
   let token = '';
 
-  function read(storage, key) {
-    try { return window[storage].getItem(key) || ''; }
+  function readSession(key) {
+    try { return sessionStorage.getItem(key) || ''; }
     catch { return ''; }
   }
 
@@ -37,13 +35,12 @@
     tab = role === 'employee' ? 'Move' : 'Products';
     loginMessage = '';
     render();
-    updateDeviceButton();
     document.getElementById('v').inert = true;
     document.getElementById('nav').inert = true;
     document.getElementById('user').disabled = true;
     status.textContent = 'Loading shared bakery records…';
     const script = document.createElement('script');
-    script.src = 'preview.js';
+    script.src = 'preview.js?v=2';
     script.onerror = () => { status.textContent = 'The shared connection could not load. Refresh and try again.'; };
     document.body.append(script);
   }
@@ -75,44 +72,8 @@
 
   function employee() {
     if (busy) return;
-    const credential = read('localStorage', deviceKey);
-    if (!credential) return showLoginMessage('Ask a manager to sign in and enable employee access on this browser once.');
-    try { open('employee', credential); }
+    try { open('employee', ''); }
     catch { showLoginMessage('Employee access requires browser storage.'); }
-  }
-
-  async function toggleDevice() {
-    if (busy || activeRole !== 'management') return;
-    busy = true;
-    deviceButton.disabled = true;
-    const currentDevice = read('localStorage', deviceKey);
-    try {
-      if (currentDevice) {
-        await request('revoke_device', { payload: { token: currentDevice } });
-        localStorage.removeItem(deviceKey);
-        status.textContent = 'Employee access is disabled on this browser.';
-      } else {
-        const device = await request('approve_device');
-        try { localStorage.setItem(deviceKey, device.token); }
-        catch (error) {
-          await request('revoke_device', { payload: { token: device.token } });
-          throw error;
-        }
-        status.textContent = 'Employee access is enabled. Sign out, then choose Continue as employee.';
-      }
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      busy = false;
-      deviceButton.disabled = false;
-      updateDeviceButton();
-    }
-  }
-
-  function updateDeviceButton() {
-    deviceButton.hidden = activeRole !== 'management';
-    deviceButton.textContent = read('localStorage', deviceKey)
-      ? 'Disable employee access on this device' : 'Enable employee access on this device';
   }
 
   function resetSession() {
@@ -120,15 +81,13 @@
     sessionStorage.removeItem(managerKey);
     token = '';
     activeRole = '';
-    updateDeviceButton();
   }
 
   function expiredBeforeLoad() {
-    if (activeRole === 'employee') localStorage.removeItem(deviceKey);
     resetSession();
     document.getElementById('v').inert = false;
     status.textContent = 'Choose management sign-in or continue as an employee.';
-    showLoginMessage('Access has expired. Sign in or ask a manager to enable this browser.');
+    showLoginMessage('Management access has expired. Sign in again to continue.');
   }
 
   async function signOut() {
@@ -152,10 +111,10 @@
   }
 
   window.ERPAccess = { signIn, employee, signOut, request, expiredBeforeLoad, usernameDraft: '' };
-  deviceButton.addEventListener('click', toggleDevice);
-  const role = read('sessionStorage', roleKey);
-  const credential = role === 'management' ? read('sessionStorage', managerKey) : read('localStorage', deviceKey);
-  if (['management', 'employee'].includes(role) && credential) open(role, credential);
+  try { localStorage.removeItem('gourmandise.erp.device'); } catch {}
+  const role = readSession(roleKey);
+  const credential = readSession(managerKey);
+  if (role === 'management' && credential) open(role, credential);
+  else if (role === 'employee') employee();
   else status.textContent = 'Choose management sign-in or continue as an employee.';
-  updateDeviceButton();
 })();

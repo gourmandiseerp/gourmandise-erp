@@ -20,10 +20,14 @@
   function stepOutput(rule){if(!rule||!(Number(rule.minimumOutput)>0)||!(Number(rule.minBatches)>0))return null;return Number(rule.perBatch)>0?Number(rule.perBatch):Number(rule.minimumOutput)/Number(rule.minBatches);}
   function validBatches(value,rule){const n=numeric(value,'Batches'),min=Number(rule.minBatches);if(n<min-1e-8)throw Error('This product requires at least '+min+' batches per production run.');if(Math.abs((n-min)-Math.round(n-min))>1e-8)throw Error('Change batches in steps of one, starting at '+min+'.');return n;}
   function outputForBatches(value,rule){const batches=validBatches(value,rule),step=stepOutput(rule);if(step===null)throw Error('Set the output at the minimum batch run before planning this product.');const units=Number(rule.minimumOutput)+(batches-Number(rule.minBatches))*step;return wholeUnits(rule.unit)?Math.round(units):Math.round(units*1e6)/1e6;}
-  function batchesForNeed(need,rule){need=numeric(need,'Production requirement');if(need===0)return 0;const step=stepOutput(rule);if(step===null)return null;const minimum=Number(rule.minBatches);
-    if(outputForBatches(minimum,rule)>=need)return minimum;
-    const batches=minimum+Math.max(1,Math.ceil((need-Number(rule.minimumOutput))/step-1e-9));
-    return batches>minimum+1&&outputForBatches(batches-1,rule)>=need?batches-1:batches;}
+  function batchesForNeed(need,rule){
+    need=numeric(need,'Production requirement');
+    if(need===0)return 0;
+    const step=stepOutput(rule);
+    if(step===null)return null;
+    const additional=Math.max(0,Math.ceil((need-Number(rule.minimumOutput))/step-1e-9));
+    return Number(rule.minBatches)+additional;
+  }
   function plan(need,rule,override){
     if(need===null)return {units:null,batches:null,minimum:rule?.minBatches??null,needsYield:false};
     need=numeric(need,'Production requirement');

@@ -23,6 +23,7 @@
     if (!response.ok) {
       const error = Error(result.error || 'Shared saving is unavailable.');
       error.status = response.status;
+      error.recount = result.recount;
       throw error;
     }
     return result;
@@ -40,7 +41,7 @@
     document.getElementById('user').disabled = true;
     status.textContent = 'Loading shared bakery records…';
     const script = document.createElement('script');
-    script.src = 'preview.js?v=2';
+    script.src = 'preview.js?v=3';
     script.onerror = () => { status.textContent = 'The shared connection could not load. Refresh and try again.'; };
     document.body.append(script);
   }

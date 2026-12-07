@@ -4,7 +4,7 @@
   const copy=value=>JSON.parse(JSON.stringify(value));
   const fingerprint=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
   const status=document.getElementById('previewStatus');
-  let ready=false, pending=false, saving=false, blocked=false, refreshing=false;
+  let ready=false, pending=false, saving=false, blocked=false, refreshing=false, inventoryRunning=false;
   let version=0, baseline='', cache=null, timer, employeeBaseline=0;
   const data=()=>{const value=copy(S);delete value.cur;delete value.user;return value;};
   function editing(enabled) {
@@ -68,11 +68,11 @@
       }
       announce(pending?'Saving more shared changes…':'Shared bakery · All changes saved online.');
     } catch(error) {pending=true;failed(error);}
-    finally {saving=false;if(employee&&!blocked)editing(true);if(pending&&!blocked)void flush();}
+    finally {saving=false;if(employee&&!blocked&&!inventoryRunning)editing(true);if(pending&&!blocked)void flush();}
   }
   // Atomic management edits are applied to the UI only after database acknowledgement.
   async function commit(mutator) {
-    if(!ready||blocked)throw Error('Shared storage is not ready. Reload before editing.');
+    if(!ready||blocked||inventoryRunning)throw Error('Shared storage is not ready. Reload before editing.');
     editing(false);clearTimeout(timer);
     try {
       while(saving)await new Promise(resolve=>setTimeout(resolve,30));
@@ -90,6 +90,28 @@
       throw error;
     } finally {saving=false;if(!blocked)editing(true);}
   }
+  async function inventoryRequest(action,payload,refresh=true) {
+    if(!ready||blocked||inventoryRunning)throw Error('Wait for shared storage before editing inventory.');
+    inventoryRunning=true;editing(false);clearTimeout(timer);
+    try {
+      while(saving)await new Promise(resolve=>setTimeout(resolve,30));
+      if(pending)await flush();
+      while(saving)await new Promise(resolve=>setTimeout(resolve,30));
+      if(blocked)throw Error('Earlier changes could not be saved. Reload first.');
+      const result=await window.ERPAccess.request(action,{payload});
+      if(refresh){
+        try{
+          const row=await loadRecord();
+          applyRecord(row);render();
+        }catch{
+          ready=false;
+          announce('Inventory was saved, but the latest balance could not be loaded. Refresh this page.');
+          result.refreshFailed=true;
+        }
+      }
+      return result;
+    } finally {inventoryRunning=false;if(ready&&!blocked)editing(true);}
+  }
   async function start() {
     editing(false);
     try {
@@ -105,17 +127,17 @@
     }
   }
   setInterval(async()=>{
-    if(!ready||pending||saving||blocked||refreshing||document.hidden||document.querySelector('dialog[open]')||/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName))return;
+    if(!ready||pending||saving||blocked||inventoryRunning||refreshing||document.hidden||document.querySelector('dialog[open]')||/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName))return;
     refreshing=true;
     try {
       const row=await loadRecord();
-      if(row.data&&Number(row.version)>version&&!pending&&!saving&&!blocked) {
+      if(row.data&&Number(row.version)>version&&!pending&&!saving&&!blocked&&!inventoryRunning) {
         applyRecord(row);render();announce('Shared bakery · Updated with the latest changes from another device.');
       }
     } catch(error){announce('Could not refresh shared data. '+error.message);}
     finally{refreshing=false;}
   },10000);
   window.addEventListener('beforeunload',event=>{if(pending||saving||blocked){event.preventDefault();event.returnValue='';}});
-  window.ERPPreview={save,commit,backup,canSignOut:()=>!pending&&!saving&&!blocked,cacheGet:()=>cache,cacheSet:value=>{cache=value;}};
+  window.ERPPreview={save,commit,backup,inventoryRequest,canSignOut:()=>!pending&&!saving&&!blocked&&!inventoryRunning,cacheGet:()=>cache,cacheSet:value=>{cache=value;}};
   void start();
 })();

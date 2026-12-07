@@ -16,11 +16,11 @@
   if(file.name.toLowerCase().endsWith('.csv')){document.getElementById('inventorySheetControls').innerHTML='';return {rows:csvRows(await file.text()),sheet:'CSV'};}
   const names=await xlsxRows(file,{listSheets:true}),selected=sheet||pick(names,document.getElementById('inventoryImportMonth').value);
   document.getElementById('inventorySheetControls').innerHTML=`<label for="inventoryWorksheet">Worksheet</label><select id="inventoryWorksheet" onchange="ERPFeatures.inventorySheet(this.value)">${names.map(n=>`<option ${n===selected?'selected':''} value="${esc(n)}">${esc(n)}</option>`).join('')}</select><p class="mu">Only the selected worksheet is imported. Example tabs are never selected automatically when a regular tab is available.</p>`;
-  const period=periodFor(selected,document.getElementById('inventoryImportMonth').value);if(period){document.getElementById('inventoryImportMonth').value=period;const nowMonth=new Date().toLocaleDateString('en-CA').slice(0,7);document.getElementById('inventoryApplyCurrent').checked=period>=nowMonth;}
+  const period=periodFor(selected,document.getElementById('inventoryImportMonth').value);if(period)document.getElementById('inventoryImportMonth').value=period;
   return {rows:await xlsxRows(file,{sheetName:selected}),sheet:selected};
  }
  function inventoryView(original){
-  const period=viewMonth??S.inventoryEntryMonth??'',available=Object.keys(S.inventoryMonths||{}).sort().reverse(),record=S.inventoryMonths?.[period];
+  const period=viewMonth??'',available=Object.keys(S.inventoryMonths||{}).sort().reverse(),record=S.inventoryMonths?.[period];
   const picker=`<div class="card"><label for="inventoryMonthView">Inventory month</label><select id="inventoryMonthView" onchange="ERPImports.inventoryMonth(this.value)"><option value="">Current on-hand inventory</option>${available.map(p=>`<option value="${p}" ${p===period?'selected':''}>${esc(formatMonth(p))}</option>`).join('')}</select><p class="mu">Choose a saved monthly count or current on-hand inventory.</p></div>`;
   if(!record)return picker+original();
   const rows=S.items.filter(i=>Object.hasOwn(record.counts,i.id)).sort((a,b)=>a.name.localeCompare(b.name)),total=rows.reduce((n,i)=>n+Number(record.counts[i.id]),0);

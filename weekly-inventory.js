@@ -332,6 +332,60 @@
     } catch (error) { announce(error.message); }
   }
 
+  function closeQuantityEditor(form, focus = true) {
+    const button = form.previousElementSibling;
+    form.remove();
+    button.hidden = false;
+    if (focus) button.focus();
+  }
+
+  function editQuantity(button, id) {
+    if (!manager() || busy) return;
+    const product = S.items[id];
+    if (!product || product.archived) return;
+    const current = input('inventoryQuantityEditor');
+    if (current) closeQuantityEditor(current, false);
+    const expected = stock(id,'Main Fridge');
+    const form = document.createElement('form');
+    form.id = 'inventoryQuantityEditor';
+    form.innerHTML = '<input aria-label="New on-hand quantity" type="number" min="0" max="1000000000" step="1" required style="max-width:8rem"> '
+      + '<button type="submit" class="p">Save</button> <button type="button" class="s">Cancel</button>'
+      + '<div class="msg" role="status"></div>';
+    const field = form.querySelector('input');
+    field.value = String(expected);
+    const feedback = form.querySelector('.msg');
+    button.hidden = true;
+    button.after(form);
+    field.focus();
+    field.select();
+    form.querySelector('[type="button"]').onclick = () => { if (!busy) closeQuantityEditor(form); };
+    form.onkeydown = event => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        closeQuantityEditor(form);
+      }
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (busy) return;
+      try {
+        const actual = quantity(field.value);
+        const by = String(S.user || '').trim() || window.ERP_CONFIG.management.username;
+        const search = input('inventorySearch')?.value || '';
+        feedback.textContent = 'Saving inventory…';
+        const result = await run('inventory_correction',{item:id,quantity:actual,expected,by,reason:'Edited in Current Inventory'});
+        if (!result || result.refreshFailed) return;
+        const searchBox = input('inventorySearch');
+        if (searchBox) { searchBox.value=search; filterInventoryTable(search); }
+        const status = input('inventoryInlineStatus');
+        if (status) status.textContent = product.name + (result.unchanged ? ' already matches that quantity.' : ' inventory saved.');
+        input('inventoryQuantity_'+id)?.focus();
+      } catch (error) {
+        feedback.textContent=error.message;
+      }
+    };
+  }
+
   async function correct() {
     if (!manager() || busy) return;
     const announce = text => {
@@ -351,7 +405,7 @@
   }
 
   window.ERPInventory={
-    move, cycle, begin, addCount, readFile, submit, approve, correct,
+    move, cycle, begin, addCount, readFile, submit, approve, correct, editQuantity,
     rememberName:name=>{employeeName=name;},
     dropCount:index=>{staged=staged.filter((_,i)=>i!==index);render();},
     sheet:name=>readFile(null,name),

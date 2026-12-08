@@ -3,6 +3,7 @@
 
   const inventoryView = V.Inventory;
   const pendingIds = new Map();
+  const quantityDrafts = new Map();
   let capture = null;
   let staged = [];
   let previewSource = 'manual';
@@ -332,58 +333,52 @@
     } catch (error) { announce(error.message); }
   }
 
-  function closeQuantityEditor(form, focus = true) {
-    const button = form.previousElementSibling;
-    form.remove();
-    button.hidden = false;
-    if (focus) button.focus();
+  const hasQuantityDrafts = () => quantityDrafts.size > 0;
+  const inventoryValue = (id,onHand) => quantityDrafts.get(id)?.raw ?? onHand;
+
+  function stageQuantity(id,raw) {
+    if (!manager() || busy) return;
+    const expected = quantityDrafts.get(id)?.expected ?? stock(id,'Main Fridge');
+    if (raw.trim() !== '' && Number(raw) === expected) quantityDrafts.delete(id);
+    else quantityDrafts.set(id,{raw,expected});
+    input('saveInventoryQuantities').disabled = !hasQuantityDrafts();
+    input('discardInventoryQuantities').disabled = !hasQuantityDrafts();
+    input('inventoryInlineStatus').textContent = '';
   }
 
-  function editQuantity(button, id) {
+  function resetQuantities(search,message) {
+    quantityDrafts.clear();
+    if (tab !== 'Inventory') return;
+    render();
+    const searchBox = input('inventorySearch');
+    if (searchBox) { searchBox.value=search;filterInventoryTable(search); }
+    const status = input('inventoryInlineStatus');
+    if (status) status.textContent=message;
+  }
+
+  function discardQuantities() {
     if (!manager() || busy) return;
-    const product = S.items[id];
-    if (!product || product.archived) return;
-    const current = input('inventoryQuantityEditor');
-    if (current) closeQuantityEditor(current, false);
-    const expected = stock(id,'Main Fridge');
-    const form = document.createElement('form');
-    form.id = 'inventoryQuantityEditor';
-    form.innerHTML = '<input aria-label="New on-hand quantity" type="number" min="0" max="1000000000" step="1" required style="max-width:8rem"> '
-      + '<button type="submit" class="p">Save</button> <button type="button" class="s">Cancel</button>'
-      + '<div class="msg" role="status"></div>';
-    const field = form.querySelector('input');
-    field.value = String(expected);
-    const feedback = form.querySelector('.msg');
-    button.hidden = true;
-    button.after(form);
-    field.focus();
-    field.select();
-    form.querySelector('[type="button"]').onclick = () => { if (!busy) closeQuantityEditor(form); };
-    form.onkeydown = event => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        closeQuantityEditor(form);
-      }
-    };
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (busy) return;
-      try {
-        const actual = quantity(field.value);
-        const by = String(S.user || '').trim() || window.ERP_CONFIG.management.username;
-        const search = input('inventorySearch')?.value || '';
-        feedback.textContent = 'Saving inventory…';
-        const result = await run('inventory_correction',{item:id,quantity:actual,expected,by,reason:'Edited in Current Inventory'});
-        if (!result || result.refreshFailed) return;
-        const searchBox = input('inventorySearch');
-        if (searchBox) { searchBox.value=search; filterInventoryTable(search); }
-        const status = input('inventoryInlineStatus');
-        if (status) status.textContent = product.name + (result.unchanged ? ' already matches that quantity.' : ' inventory saved.');
-        input('inventoryQuantity_'+id)?.focus();
-      } catch (error) {
-        feedback.textContent=error.message;
-      }
-    };
+    resetQuantities(input('inventorySearch')?.value || '', 'Inventory edits discarded.');
+  }
+
+  async function saveQuantities() {
+    if (!manager() || busy || !hasQuantityDrafts()) return;
+    const status = input('inventoryInlineStatus');
+    const search = input('inventorySearch')?.value || '';
+    try {
+      const items = Array.from(quantityDrafts,([item,{raw,expected}]) => {
+        try { return {item,expected,quantity:quantity(raw)}; }
+        catch (error) { throw Error(title(item)+': '+error.message); }
+      }).sort((a,b)=>a.item-b.item);
+      const by = String(S.user || '').trim() || window.ERP_CONFIG.management.username;
+      status.textContent = 'Saving inventory…';
+      const result = await run('inventory_corrections',{items,by,reason:'Edited in Current Inventory'});
+      if (!result) return;
+      if (result.refreshFailed) { quantityDrafts.clear();return; }
+      const message = result.duplicate ? 'These inventory edits were already saved.'
+        : result.unchanged ? 'The quantities already match.' : 'Inventory saved for '+result.adjustments+' '+(result.adjustments===1?'product.':'products.');
+      resetQuantities(search,message);
+    } catch (error) { status.textContent = error.message; }
   }
 
   async function correct() {
@@ -405,7 +400,7 @@
   }
 
   window.ERPInventory={
-    move, cycle, begin, addCount, readFile, submit, approve, correct, editQuantity,
+    move, cycle, begin, addCount, readFile, submit, approve, correct, inventoryValue, stageQuantity, hasQuantityDrafts, saveQuantities, discardQuantities,
     rememberName:name=>{employeeName=name;},
     dropCount:index=>{staged=staged.filter((_,i)=>i!==index);render();},
     sheet:name=>readFile(null,name),

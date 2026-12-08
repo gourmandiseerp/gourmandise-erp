@@ -41,7 +41,7 @@
     document.getElementById('user').disabled = true;
     status.textContent = 'Loading shared bakery records…';
     const script = document.createElement('script');
-    script.src = 'preview.js?v=3';
+    script.src = 'preview.js?v=4';
     script.onerror = () => { status.textContent = 'The shared connection could not load. Refresh and try again.'; };
     document.body.append(script);
   }

@@ -12,19 +12,57 @@
   return index<0?null:`${String(name).match(/\b20\d{2}\b/)?.[0]||fallback.slice(0,4)}-${String(index+1).padStart(2,'0')}`;
  }
  function pick(names,period){const real=names.filter(n=>!/^example\b/i.test(n));return real.find(n=>periodFor(n,period)===period)||real[0]||names[0];}
+ function inventoryWeekCount(month){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return 0;
+  const [year,number]=month.split('-').map(Number);
+  return Math.ceil(new Date(Date.UTC(year,number,0)).getUTCDate()/7);
+ }
+ function inventoryPeriodLabel(month,week){
+  const fullMonth=new Intl.DateTimeFormat(undefined,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00:00Z'));
+  return week ? 'Week '+week+' '+fullMonth : fullMonth;
+ }
+ function updateInventoryWeeks(selectCurrent=false){
+  const month=document.getElementById('inventoryImportMonth').value,control=document.getElementById('inventoryImportWeek');
+  const previous=control.value,parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Denver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).split('-');
+  const currentMonth=parts.slice(0,2).join('-');
+  control.replaceChildren(...Array.from({length:inventoryWeekCount(month)},(_,i)=>new Option(inventoryPeriodLabel(month,i+1),String(i+1))),
+    new Option('Whole month (forecast snapshot)','month'));
+  control.value=selectCurrent?(month===currentMonth?String(Math.ceil(Number(parts[2])/7)):'1'):
+    ([...control.options].some(option=>option.value===previous)?previous:'1');
+ }
  async function inventoryRows(file,sheet){
   if(file.name.toLowerCase().endsWith('.csv')){document.getElementById('inventorySheetControls').innerHTML='';return {rows:csvRows(await file.text()),sheet:'CSV'};}
-  const names=await xlsxRows(file,{listSheets:true}),selected=sheet||pick(names,document.getElementById('inventoryImportMonth').value);
+  const names=await xlsxRows(file,{listSheets:true}),month=document.getElementById('inventoryImportMonth').value;
+  const chosenWeek=document.getElementById('inventoryImportWeek').value;
+  const weekFor=name=>String(name).match(/\b(?:week|wk)\s*[-_ ]?([1-5])\b/i)?.[1];
+  const selected=sheet||names.find(name=>!/^example\b/i.test(name)&&weekFor(name)===chosenWeek&&
+    (!periodFor(name,month)||periodFor(name,month)===month))||pick(names,month);
   document.getElementById('inventorySheetControls').innerHTML=`<label for="inventoryWorksheet">Worksheet</label><select id="inventoryWorksheet" onchange="ERPFeatures.inventorySheet(this.value)">${names.map(n=>`<option ${n===selected?'selected':''} value="${esc(n)}">${esc(n)}</option>`).join('')}</select><p class="mu">Only the selected worksheet is imported. Example tabs are never selected automatically when a regular tab is available.</p>`;
-  const period=periodFor(selected,document.getElementById('inventoryImportMonth').value);if(period)document.getElementById('inventoryImportMonth').value=period;
+  const monthInput=document.getElementById('inventoryImportMonth'),period=periodFor(selected,monthInput.value);
+  if(period&&period!==monthInput.value){monthInput.value=period;updateInventoryWeeks(true);}
+  const namedWeek=weekFor(selected);
+  if(namedWeek&&Number(namedWeek)<=inventoryWeekCount(monthInput.value))document.getElementById('inventoryImportWeek').value=namedWeek;
   return {rows:await xlsxRows(file,{sheetName:selected}),sheet:selected};
  }
  function inventoryView(original){
-  const period=viewMonth??'',available=Object.keys(S.inventoryMonths||{}).sort().reverse(),record=S.inventoryMonths?.[period];
-  const picker=`<div class="card"><label for="inventoryMonthView">Inventory month</label><select id="inventoryMonthView" onchange="ERPImports.inventoryMonth(this.value)"><option value="">Current on-hand inventory</option>${available.map(p=>`<option value="${p}" ${p===period?'selected':''}>${esc(formatMonth(p))}</option>`).join('')}</select><p class="mu">Choose a saved monthly count or current on-hand inventory.</p></div>`;
+  const period=viewMonth??'',records={};
+  for(const [month,record] of Object.entries(S.inventoryMonths||{})){
+    records[month]={...record,label:inventoryPeriodLabel(month,0)+' (monthly)'};
+  }
+  for(const [key,record] of Object.entries(S.inventoryWeeklySnapshots||{})){
+    records[key]={...record,label:inventoryPeriodLabel(record.month,record.week)};
+  }
+  for(const [key,record] of Object.entries(S.inventoryWeeks||{})){
+    if(record.status!=='approved')continue;
+    const number=1+Math.floor((Number(key.slice(-2))-1)/7);
+    records[key]={counts:Object.fromEntries(Object.entries(record.counts).map(([id,row])=>[id,row.actual])),
+      label:inventoryPeriodLabel(key.slice(0,7),number)+' (reconciled)', filename:'weekly reconciliation'};
+  }
+  const available=Object.keys(records).sort().reverse(),record=records[period];
+  const picker=`<div class="card"><label for="inventoryMonthView">Inventory period</label><select id="inventoryMonthView" onchange="ERPImports.inventoryMonth(this.value)"><option value="">Current on-hand inventory</option>${available.map(p=>`<option value="${esc(p)}" ${p===period?'selected':''}>${esc(records[p].label)}</option>`).join('')}</select><p class="mu">Choose a saved weekly or monthly count, or current on-hand inventory.</p></div>`;
   if(!record)return picker+original();
   const rows=S.items.filter(i=>Object.hasOwn(record.counts,i.id)).sort((a,b)=>a.name.localeCompare(b.name)),total=rows.reduce((n,i)=>n+Number(record.counts[i.id]),0);
-  return picker+`<div class="card"><h2>Inventory · ${esc(formatMonth(period))}</h2><p class="mu">Saved monthly counts from ${esc(record.filename||'spreadsheet')} · ${esc(record.sheet||'')}. These are historical counts; later movements are shown under current on-hand inventory.</p><label for="inventorySearch">Search products</label><input id="inventorySearch" type="search" oninput="filterInventoryTable(this.value)"><div class="tw"><table><thead><tr><th>Product</th><th>${esc(formatMonth(period))} inventory</th></tr></thead><tbody>${rows.map(i=>`<tr class="inventoryProductRow" data-search="${esc((i.name+' '+i.cat).toLowerCase())}"><td>${esc(i.name)}</td><td>${ERPProductionUI.fmt(record.counts[i.id])}</td></tr>`).join('')}</tbody><tfoot><tr><th>Total entered quantities</th><th>${ERPProductionUI.fmt(total)}</th></tr></tfoot></table></div></div>`;
+  return picker+`<div class="card"><h2>Inventory · ${esc(record.label)}</h2><p class="mu">Saved counts from ${esc(record.filename||'spreadsheet')} · ${esc(record.sheet||'')}. These are historical counts; later movements are shown under current on-hand inventory.</p><label for="inventorySearch">Search products</label><input id="inventorySearch" type="search" oninput="filterInventoryTable(this.value)"><div class="tw"><table><thead><tr><th>Product</th><th>${esc(record.label)} inventory</th></tr></thead><tbody>${rows.map(i=>`<tr class="inventoryProductRow" data-search="${esc((i.name+' '+i.cat).toLowerCase())}"><td>${esc(i.name)}</td><td>${ERPProductionUI.fmt(record.counts[i.id])}</td></tr>`).join('')}</tbody><tfoot><tr><th>Total entered quantities</th><th>${ERPProductionUI.fmt(total)}</th></tr></tfoot></table></div></div>`;
  }
  const dialog=document.createElement('dialog');dialog.id='monthlySalesDialog';dialog.className='productManagerDialog';document.body.append(dialog);
  function options(){return S.items.filter(i=>!i.archived).sort((a,b)=>a.name.localeCompare(b.name)).map(i=>`<option value="${i.id}">${esc(i.name)}</option>`).join('');}
@@ -56,5 +94,5 @@
   await (window.ERPPreview||window.ERPCloud).commit(state=>{for(const r of snapshot){if(!state.items.some(i=>i.id===r.itemId&&!i.archived))throw Error('The catalog changed. Review the upload again.');state.sales=state.sales.filter(x=>!(x.item===r.itemId&&x.mode==='month'&&x.period===period));state.sales.push({id:id+'-'+r.itemId,item:r.itemId,mode:'month',period,store:'All locations',units:r.value,at,filename:salesFile.name,sheet:salesSheet});state.salesImportAliases||={};state.salesImportAliases[r.key]=r.itemId;}state.salesEntryMonth=period;state.forecastMonth=monthAfter(period);state.auditLog||=[];state.auditLog.push({id,at,actor:S.user||'Management',action:'sales.import',period,sheet:salesSheet,filename:salesFile.name,products:snapshot.length});});
   salesMonth=period;salesDraft={};salesSearch='';msg.sales=`<span class="ok">Saved ${esc(formatMonth(period))} sales for ${snapshot.length} products. Blank rows preserved existing sales.</span>`;dialog.close();render();
  }catch(e){document.getElementById('monthlySalesError').textContent='Not saved: '+e.message;}finally{salesSaving=false;if(dialog.open)drawSales();}}
- window.ERPImports={inventoryRows,inventoryView,periodFor,inventoryMonth:month=>{viewMonth=month;render();},chooseSalesSheet,mapSales:(index,id)=>{manager();salesRows[index].itemId=id===''?null:Number(id);drawSales();},confirmSales,closeSales:()=>{if(!salesSaving)dialog.close();}};
+ window.ERPImports={inventoryRows,inventoryView,periodFor,inventoryWeekCount,inventoryPeriodLabel,updateInventoryWeeks,inventoryMonth:month=>{viewMonth=month;render();},chooseSalesSheet,mapSales:(index,id)=>{manager();salesRows[index].itemId=id===''?null:Number(id);drawSales();},confirmSales,closeSales:()=>{if(!salesSaving)dialog.close();}};
 })();

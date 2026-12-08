@@ -30,13 +30,13 @@
     return n;
   }
 
-  function denverMonday() {
+  function currentPeriod() {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone:'America/Denver', year:'numeric', month:'2-digit', day:'2-digit'
     }).formatToParts(new Date());
     const datePart = type => parts.find(part => part.type === type).value;
     const day = new Date(`${datePart('year')}-${datePart('month')}-${datePart('day')}T12:00:00Z`);
-    day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+    day.setUTCDate(1+Math.floor((day.getUTCDate()-1)/7)*7);
     return day.toISOString().slice(0,10);
   }
 
@@ -48,6 +48,15 @@
     }).format(date);
   }
 
+  function periodLabel(start, end) {
+    const date = new Date(start+'T12:00:00Z');
+    const day = date.getUTCDate();
+    const monthEnd = new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();
+    const label = ERPImports.inventoryPeriodLabel(start.slice(0,7),1+Math.floor((day-1)/7));
+    const lastDay = end || start.slice(0,8)+String(Math.min(day+6,monthEnd)).padStart(2,'0');
+    return label+' · '+dateLabel(start)+' – '+dateLabel(lastDay);
+  }
+
   function timeLabel(timestamp) {
     return new Intl.DateTimeFormat(undefined, {
       timeZone:'America/Denver', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'
@@ -55,12 +64,13 @@
   }
 
   const manager = () => activeRole === 'management';
-  const weekKey = () => capture?.week || denverMonday();
+  const weekKey = () => capture?.week || currentPeriod();
   const weeklyRecords = () => S.inventoryWeeks || {};
 
   function weeklyView() {
     const week = weekKey();
-    const approved = weeklyRecords()[week]?.status === 'approved' || (S.inventoryWeek === week && S.inventoryWeekStatus === 'approved');
+    const record = weeklyRecords()[week];
+    const approved = record?.status === 'approved';
     const worksheet = workbookSheets.length > 0 ? `<label for="weeklyWorksheet">Worksheet</label><select id="weeklyWorksheet" onchange="ERPInventory.sheet(this.value)">${workbookSheets.map(name=>`<option value="${esc(name)}" ${name===selectedSheet?'selected':''}>${esc(name)}</option>`).join('')}</select>` : '';
     const entry = capture ? `
       <p class="mu">Count window opened ${esc(timeLabel(capture.at))} Denver time. Recount products that move before you submit.</p>
@@ -72,8 +82,8 @@
       ${worksheet}${previewView()}` : `
       <p>Start a count before collecting physical quantities. Entries stay in the weekly draft until a manager approves them.</p>
       <button type="button" class="p" onclick="ERPInventory.begin()">Start physical count</button>`;
-    return `<section class="card"><h2>Weekly Inventory Count</h2>
-      <p>${esc(dateLabel(week))} – ${esc(dateLabel(week,6))} · Denver week</p>
+    return `<section class="card" id="weeklyInventory"><h2>Weekly Inventory Count</h2>
+      <p>${esc(periodLabel(week,record?.weekEnd))} · Denver time</p>
       ${approved ? '<p>This week’s count has been approved.</p>' : entry}
       <p id="weeklyInventoryStatus" role="status">${esc(notice)}</p></section>
       ${manager() ? historyView() : ''}`;
@@ -110,7 +120,7 @@
         <button type="button" class="p" onclick="ERPInventory.approve()">Approve weekly reconciliation</button>`;
     return `<section class="card"><h2>Inventory History</h2><p>Daily movements are available in Log.</p>
       <label for="weeklyHistory">Weekly count</label><select id="weeklyHistory" onchange="ERPInventory.chooseWeek(this.value)">
-        ${keys.map(week=>`<option value="${esc(week)}" ${week===key?'selected':''}>${esc(dateLabel(week))} – ${esc(dateLabel(week,6))}</option>`).join('')}</select>
+        ${keys.map(week=>`<option value="${esc(week)}" ${week===key?'selected':''}>${esc(periodLabel(week,records[week].weekEnd))}</option>`).join('')}</select>
       <p>${record.status==='approved'?'Approved':'Draft'} · ${Object.keys(counted).length} products counted</p>
       <div class="tw"><table><thead><tr><th>Product</th><th>Expected</th><th>Actual</th><th>Difference</th><th>Counted by</th></tr></thead><tbody>${rows}</tbody></table></div>${outcome}
       <p id="weeklyHistoryStatus" role="status"></p></section>`;
@@ -119,7 +129,7 @@
   V.Inventory = () => inventoryView() + (manager() ? `
     <section class="card"><h2>Inventory Tools</h2>
       <button type="button" class="s" onclick="selectTab('Move')">Daily inventory movements</button>
-      <button type="button" class="s" onclick="selectTab('Cycle count')">Weekly Inventory Count and History</button>
+      <a class="s" href="#weeklyInventory">Weekly Inventory Count and History</a>
       <button type="button" class="s" onclick="selectTab('Log')">Movement history</button>
     </section>
     <details class="card" id="correctionPanel"><summary>Correct current inventory</summary>
@@ -129,7 +139,7 @@
       <label for="correctionBy">Approver name</label><input id="correctionBy" maxlength="120" value="${esc(S.user||'')}">
       <label for="correctionReason">Reason</label><input id="correctionReason" maxlength="250">
       <button type="button" class="p" onclick="ERPInventory.correct()">Save inventory correction</button>
-      <p id="correctionStatus" role="status"></p></details>` : '');
+      <p id="correctionStatus" role="status"></p></details>${weeklyView()}` : '');
 
   async function run(action, payload, refresh = true, idempotent = true) {
     if (busy) return null;
@@ -170,6 +180,29 @@
     } catch (error) {
       const message = input('v').querySelector('.msg');
       if (message) message.textContent = error.message;
+    }
+  }
+
+  async function cycle() {
+    if (busy) return;
+    const message = () => input('v').querySelector('.msg');
+    try {
+      const product = exactPickerProduct('count');
+      const by = value('countEmployeeName');
+      if (!product || !by) throw Error('Choose a product and enter the employee name.');
+      const actual = quantity(value('cq'));
+      const expected = stock(product.id,'Main Fridge');
+      msg.cc='';
+      message().textContent='Saving cycle count…';
+      const result = await run('inventory_cycle',{item:product.id,quantity:actual,expected,by});
+      if (!result) return;
+      S.user=by;
+      const summary = result.duplicate ? 'This cycle count was already saved.' : result.unchanged
+        ? 'Matches the system. No adjustment needed.' : 'Cycle count saved. On hand is now '+num(result.onHand)+'.';
+      msg.cc='<span class="ok">'+esc(summary)+'</span>';
+      if (!result.refreshFailed) render();
+    } catch (error) {
+      if (message()) message().textContent=error.message;
     }
   }
 
@@ -318,7 +351,7 @@
   }
 
   window.ERPInventory={
-    move, weeklyView, begin, addCount, readFile, submit, approve, correct,
+    move, cycle, begin, addCount, readFile, submit, approve, correct,
     rememberName:name=>{employeeName=name;},
     dropCount:index=>{staged=staged.filter((_,i)=>i!==index);render();},
     sheet:name=>readFile(null,name),
